@@ -9,10 +9,7 @@ import com.example.model.MarketCategory
 import com.example.model.P2POffer
 import com.example.model.P2PSide
 import com.example.model.ProductListing
-import com.example.model.UserProfile
 import com.example.model.WalletLedger
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -29,80 +26,113 @@ import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-class SafeHaatRepository(private val db: FirebaseFirestore) {
+class SafeHaatRepository(
+    private val db: FirebaseFirestore?,
+    private val auth: com.google.firebase.auth.FirebaseAuth?
+) {
 
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = if (isFirebaseReady(context)) {
+            try {
+                val dbId = context.applicationContext.getString(R.string.firestore_database_id).trim()
+                if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else null
+            } catch (_: Exception) {
+                null
+            }
+        } else null,
+        auth = safeFirebaseAuthOrNull(context)
     )
 
-    private val auth = Firebase.auth
+    val isFirebaseConnected: Boolean
+        get() = db != null && auth != null
+
+    private fun requireDb(): FirebaseFirestore {
+        return db ?: throw IllegalStateException("এই APK-তে Firebase কনফিগার করা নেই (google-services.json যুক্ত নেই)।")
+    }
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("প্রথমে Google দিয়ে সাইন-ইন করুন।")
     }
 
     // --- PUBLIC REAL-TIME CATALOG (Guest Browse Allowed!) ---
 
-    fun observeListings(): Flow<List<ProductListing>> {
+    fun observeListings(): Flow<List<ProductListing>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "listings"
-        return db.collection(path)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(60)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    FirestoreListing::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).map { it.toDomain() }
-            }
-            .catch { error ->
-                val fsError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (fsError == null && error is CancellationException) throw error
-                val toLog = fsError ?: (error as? Exception)
-                if (toLog != null) {
-                    handleFirestoreError(toLog, OperationType.LIST, path)
+        emitAll(
+            firestore.collection(path)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(60)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        FirestoreListing::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).map { it.toDomain() }
                 }
-                throw error
-            }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val toLog = fsError ?: (error as? Exception)
+                    if (toLog != null) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
     }
 
-    fun observeP2POffers(): Flow<List<P2POffer>> {
+    fun observeP2POffers(): Flow<List<P2POffer>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "p2pOffers"
-        return db.collection(path)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(60)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    FirestoreP2POffer::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).map { it.toDomain() }
-            }
-            .catch { error ->
-                val fsError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (fsError == null && error is CancellationException) throw error
-                val toLog = fsError ?: (error as? Exception)
-                if (toLog != null) {
-                    handleFirestoreError(toLog, OperationType.LIST, path)
+        emitAll(
+            firestore.collection(path)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(60)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        FirestoreP2POffer::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).map { it.toDomain() }
                 }
-                throw error
-            }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val toLog = fsError ?: (error as? Exception)
+                    if (toLog != null) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
     }
 
     // --- PRIVATE AUTH-GATED STREAMS (Owner-Only!) ---
 
     fun observeUserProfile(uid: String): Flow<FirestoreUserProfile?> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$uid"
         emitAll(
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .snapshots()
                 .map { doc ->
                     if (doc.exists()) {
@@ -117,7 +147,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth?.currentUser?.uid == uid) {
                         val toLog = fsError ?: (error as? Exception)
                         if (toLog != null) handleFirestoreError(toLog, OperationType.GET, path)
                     }
@@ -128,9 +158,14 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
 
     fun observeOrders(uid: String): Flow<List<EscrowOrder>> = flow {
         require(uid.isNotBlank())
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$uid/orders"
         emitAll(
-            db.collection("users").document(uid).collection("orders")
+            firestore.collection("users").document(uid).collection("orders")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(50)
                 .snapshots()
@@ -145,7 +180,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (auth?.currentUser?.uid == uid) {
                         val toLog = fsError ?: (error as? Exception)
                         if (toLog != null) handleFirestoreError(toLog, OperationType.LIST, path)
                     }
@@ -157,10 +192,11 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     // --- AUTH-GATED MUTATIONS (Result<Unit> Crash-Safe!) ---
 
     suspend fun ensureUserProfile(displayName: String, email: String?): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val firestore = db ?: return Result.failure(IllegalStateException("এই APK-তে Firebase কনফিগার করা নেই (google-services.json যুক্ত নেই)।"))
+        val uid = auth?.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docPath = "users/$uid"
         return try {
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 val payload = mapOf(
@@ -193,11 +229,12 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
         phoneNumber: String,
         categories: Set<MarketCategory>
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             docPath = "users/$uid"
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
             val catNames = categories.map { it.name }.take(5)
             docRef.update(
                 mapOf(
@@ -228,6 +265,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     ): Result<Unit> {
         var docPath = "listings"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             val validCat = when (category) {
                 MarketCategory.GAME_IDS, MarketCategory.DIGITAL_GOODS -> category
@@ -238,7 +276,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
                 MarketCategory.DIGITAL_GOODS -> "digital_goods"
                 else -> "clothing"
             }
-            val docRef = db.collection("listings").document()
+            val docRef = firestore.collection("listings").document()
             docPath = docRef.path
             val payload = mapOf(
                 "sellerUid" to uid,
@@ -268,8 +306,9 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     suspend fun deleteListing(listingId: String): Result<Unit> {
         val docPath = "listings/$listingId"
         return try {
+            val firestore = requireDb()
             requireUserId()
-            db.collection("listings").document(listingId).delete().await()
+            firestore.collection("listings").document(listingId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -280,11 +319,12 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun addDemoFunds(amountBdt: Double = 25_000.0): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             docPath = "users/$uid"
-            db.collection("users").document(uid).update(
+            firestore.collection("users").document(uid).update(
                 mapOf(
                     "availableBdt" to FieldValue.increment(amountBdt),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -308,13 +348,14 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
         bdtEquivalent: Double,
         currentWallet: WalletLedger
     ): Result<String> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}/orders"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}/orders"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             if (currentWallet.availableBdt < bdtEquivalent) {
                 return Result.failure(IllegalStateException("পর্যাপ্ত ব্যালেন্স নেই। এসক্রো ওয়ালেট থেকে ফান্ড যোগ করুন।"))
             }
-            val userRef = db.collection("users").document(uid)
+            val userRef = firestore.collection("users").document(uid)
             val orderRef = userRef.collection("orders").document()
             docPath = orderRef.path
             val orderPayload = mapOf(
@@ -330,7 +371,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.runBatch { batch ->
+            firestore.runBatch { batch ->
                 batch.set(orderRef, orderPayload)
                 batch.update(
                     userRef,
@@ -351,11 +392,12 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun markOrderDelivered(orderId: String): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}/orders/$orderId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}/orders/$orderId"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             docPath = "users/$uid/orders/$orderId"
-            db.collection("users").document(uid).collection("orders").document(orderId)
+            firestore.collection("users").document(uid).collection("orders").document(orderId)
                 .update(
                     mapOf(
                         "status" to EscrowStatus.SELLER_DELIVERED.name,
@@ -372,13 +414,14 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun confirmAndReleaseOrder(order: EscrowOrder, wallet: WalletLedger): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}/orders/${order.id}"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}/orders/${order.id}"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
-            val userRef = db.collection("users").document(uid)
+            val userRef = firestore.collection("users").document(uid)
             val orderRef = userRef.collection("orders").document(order.id)
             docPath = orderRef.path
-            db.runBatch { batch ->
+            firestore.runBatch { batch ->
                 batch.update(
                     orderRef,
                     mapOf(
@@ -404,11 +447,12 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun submitDispute(orderId: String, reason: String, note: String): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}/orders/$orderId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}/orders/$orderId"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             docPath = "users/$uid/orders/$orderId"
-            db.collection("users").document(uid).collection("orders").document(orderId)
+            firestore.collection("users").document(uid).collection("orders").document(orderId)
                 .update(
                     mapOf(
                         "status" to EscrowStatus.DISPUTED.name,
@@ -427,13 +471,14 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun approveDisputeRefund(order: EscrowOrder, wallet: WalletLedger): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "guest"}/orders/${order.id}"
+        var docPath = "users/${auth?.currentUser?.uid ?: "guest"}/orders/${order.id}"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
-            val userRef = db.collection("users").document(uid)
+            val userRef = firestore.collection("users").document(uid)
             val orderRef = userRef.collection("orders").document(order.id)
             docPath = orderRef.path
-            db.runBatch { batch ->
+            firestore.runBatch { batch ->
                 batch.update(
                     orderRef,
                     mapOf(
@@ -465,15 +510,16 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
     suspend fun seedStarterCatalog(): Result<Unit> {
         var docPath = "listings"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
-            val batch = db.batch()
+            val batch = firestore.batch()
             MockSeedData.initialListings.forEach { item ->
                 val imageKey = when (item.category) {
                     MarketCategory.GAME_IDS -> "game_ids"
                     MarketCategory.DIGITAL_GOODS -> "digital_goods"
                     else -> "clothing"
                 }
-                val ref = db.collection("listings").document("seed_${item.id}")
+                val ref = firestore.collection("listings").document("seed_${item.id}")
                 docPath = ref.path
                 batch.set(
                     ref,
@@ -495,7 +541,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
                 )
             }
             MockSeedData.initialP2POffers.forEach { offer ->
-                val ref = db.collection("p2pOffers").document("seed_${offer.id}")
+                val ref = firestore.collection("p2pOffers").document("seed_${offer.id}")
                 docPath = ref.path
                 batch.set(
                     ref,
@@ -554,7 +600,7 @@ class SafeHaatRepository(private val db: FirebaseFirestore) {
             deliveryTimeEn = deliveryTime,
             deliveryTimeBn = deliveryTime,
             imageRes = img,
-            isUserCreated = auth.currentUser?.uid == sellerUid
+            isUserCreated = auth?.currentUser?.uid == sellerUid
         )
     }
 

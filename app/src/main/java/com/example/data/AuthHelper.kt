@@ -15,6 +15,8 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -23,6 +25,26 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+fun isFirebaseReady(context: Context): Boolean {
+    return try {
+        FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+    } catch (e: Exception) {
+        Log.w("Auth", "Firebase initialization check failed: ${e.message}")
+        false
+    }
+}
+
+fun safeFirebaseAuthOrNull(context: Context): FirebaseAuth? {
+    return if (isFirebaseReady(context)) {
+        try {
+            Firebase.auth
+        } catch (e: Exception) {
+            Log.w("Auth", "FirebaseAuth unavailable: ${e.message}")
+            null
+        }
+    } else null
+}
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -37,7 +59,11 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val auth = safeFirebaseAuthOrNull(context) ?: run {
+        onUnauthenticated()
+        return
+    }
+    if (auth.currentUser != null) {
         onAuthSuccess()
         return
     }
@@ -68,7 +94,7 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(
+                auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
                 onAuthSuccess()
@@ -91,6 +117,10 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    val auth = safeFirebaseAuthOrNull(context) ?: run {
+        onAuthError("এই APK-তে Firebase কনফিগার করা নেই (google-services.json যুক্ত নেই)। AI Studio থেকে সরাসরি APK ডাউনলোড করুন অথবা GitHub Secrets-এ GOOGLE_SERVICES_JSON যোগ করে বিল্ড করুন।")
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Activity পাওয়া যায়নি। আবার চেষ্টা করুন।")
         return
@@ -114,12 +144,12 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(
+                auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
                 onAuthSuccess()
             } else {
-                onAuthError("অপ্রত্যাশিত ক্রেডেনশিয়াল টাইপ।")
+                onAuthError("অপ্রত্যাশিত ক্রেডেনশিয়াল টাইপ।")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
@@ -128,16 +158,18 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "সাইন-ইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।")
+            onAuthError(e.localizedMessage ?: "সাইন-ইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।")
         }
     }
 }
 
 fun performSignOut(
+    context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
+    val auth = safeFirebaseAuthOrNull(context)
     scope.launch {
         withContext(NonCancellable) {
             try {
@@ -145,7 +177,7 @@ fun performSignOut(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                auth?.signOut()
                 onSignOutComplete()
             }
         }

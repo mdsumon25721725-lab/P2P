@@ -75,6 +75,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.SafeHaatRepository
 import com.example.data.attemptAutoSignIn
 import com.example.data.performSignOut
+import com.example.data.safeFirebaseAuthOrNull
 import com.example.model.AppLanguage
 import com.example.model.AppTab
 import com.example.model.EscrowStatus
@@ -98,9 +99,7 @@ import com.example.ui.theme.Emerald800
 import com.example.ui.theme.Emerald950
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SafeHaatTheme
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,21 +131,27 @@ private fun SafeHaatAppRoot(viewModel: SafeHaatViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showPostModal by remember { mutableStateOf(false) }
 
-    // Listen to real Firebase Auth state + silently try returning Google user sign-in
-    DisposableEffect(Unit) {
-        val auth = Firebase.auth
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            viewModel.onAuthUserChanged(firebaseAuth.currentUser)
+    // Listen to real Firebase Auth state safely (no crash if Firebase isn't configured in standalone GitHub APK)
+    DisposableEffect(context) {
+        val auth = safeFirebaseAuthOrNull(context)
+        if (auth != null) {
+            val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                viewModel.onAuthUserChanged(firebaseAuth.currentUser)
+            }
+            auth.addAuthStateListener(listener)
+            onDispose { auth.removeAuthStateListener(listener) }
+        } else {
+            onDispose { }
         }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
     }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = { viewModel.onAuthUserChanged(Firebase.auth.currentUser) },
+            onAuthSuccess = {
+                viewModel.onAuthUserChanged(safeFirebaseAuthOrNull(context)?.currentUser)
+            },
             onUnauthenticated = { /* Stay in guest-browse mode smoothly! */ },
             scope = scope
         )
@@ -414,7 +419,7 @@ private fun SafeHaatAppRoot(viewModel: SafeHaatViewModel) {
                                                 "অর্ডার লক করতে, রিয়েল-টাইম ডেলিভারি ট্র্যাক করতে এবং রিফান্ড নিতে Google দিয়ে সাইন-ইন করুন।"
                                             ),
                                             onSignInSuccess = {
-                                                viewModel.onAuthUserChanged(Firebase.auth.currentUser)
+                                                viewModel.onAuthUserChanged(safeFirebaseAuthOrNull(context)?.currentUser)
                                             }
                                         )
                                     }
@@ -454,7 +459,7 @@ private fun SafeHaatAppRoot(viewModel: SafeHaatViewModel) {
                                                 "আপনার ভেরিফায়েড সেলার ব্যাজ চালু করতে এবং পণ্য ও অর্ডার ম্যানেজ করতে Google দিয়ে সাইন-ইন করুন।"
                                             ),
                                             onSignInSuccess = {
-                                                viewModel.onAuthUserChanged(Firebase.auth.currentUser)
+                                                viewModel.onAuthUserChanged(safeFirebaseAuthOrNull(context)?.currentUser)
                                             }
                                         )
                                     }
@@ -468,6 +473,7 @@ private fun SafeHaatAppRoot(viewModel: SafeHaatViewModel) {
                                         onResetDemo = { viewModel.seedStarterCatalogToCloud() },
                                         onSignOut = {
                                             performSignOut(
+                                                context = context,
                                                 credentialManager = credentialManager,
                                                 scope = scope,
                                                 onSignOutComplete = {
@@ -505,7 +511,7 @@ private fun SafeHaatAppRoot(viewModel: SafeHaatViewModel) {
             reasonText = state.authGateReason,
             onDismiss = viewModel::dismissAuthGate,
             onAuthSuccess = {
-                viewModel.onAuthUserChanged(Firebase.auth.currentUser)
+                viewModel.onAuthUserChanged(safeFirebaseAuthOrNull(context)?.currentUser)
                 viewModel.showMessage(
                     tr(
                         state.language,
