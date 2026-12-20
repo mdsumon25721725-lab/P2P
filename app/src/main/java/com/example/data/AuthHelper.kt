@@ -46,8 +46,11 @@ fun attemptAutoSignIn(
         return
     }
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        context.getString(R.string.default_web_client_id).trim()
     } catch (_: Exception) {
+        ""
+    }
+    if (clientId.isBlank()) {
         onUnauthenticated()
         return
     }
@@ -89,13 +92,16 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Activity পাওয়া যায়নি। আবার চেষ্টা করুন।")
+        onAuthError("Activity পাওয়া যায়নি। আবার চেষ্টা করুন।")
         return
     }
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        context.getString(R.string.default_web_client_id).trim()
     } catch (_: Exception) {
-        onAuthError("Google Sign-In কনফিগারেশন পাওয়া যায়নি।")
+        ""
+    }
+    if (clientId.isBlank()) {
+        onAuthError("Google Sign-In কনফিগার করা নেই (GitHub Secret-এ GOOGLE_SERVICES_JSON যোগ করুন)।")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
