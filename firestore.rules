@@ -1,0 +1,192 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function isValidCurrency(code) {
+      return code in ['BDT', 'USD', 'EUR', 'GBP', 'BTC'];
+    }
+    function isValidListing(data) {
+      return data.sellerUid is string && data.sellerUid.size() >= 1 && data.sellerUid.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() <= 1000 &&
+             data.category in ['CLOTHING', 'GAME_IDS', 'DIGITAL_GOODS'] &&
+             data.price is number && data.price > 0 && data.price <= 100000000 &&
+             isValidCurrency(data.currency) &&
+             data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
+             data.sellerRating is number && data.sellerRating >= 0 && data.sellerRating <= 5 &&
+             data.sellerVerified is bool &&
+             data.deliveryTime is string && data.deliveryTime.size() >= 1 && data.deliveryTime.size() <= 60 &&
+             data.imageKey in ['clothing', 'game_ids', 'digital_goods'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+    function isValidP2POffer(data) {
+      return data.merchantUid is string && data.merchantUid.size() >= 1 && data.merchantUid.size() <= 128 &&
+             data.side in ['BUY', 'SELL'] &&
+             isValidCurrency(data.baseCurrency) &&
+             isValidCurrency(data.quoteCurrency) &&
+             data.rate is number && data.rate > 0 && data.rate <= 500000000 &&
+             data.minLimit is number && data.minLimit > 0 &&
+             data.maxLimit is number && data.maxLimit >= data.minLimit &&
+             data.availableAmount is number && data.availableAmount >= 0 &&
+             data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 80 &&
+             data.completionRate is number && data.completionRate >= 0 && data.completionRate <= 100 &&
+             data.totalTrades is int && data.totalTrades >= 0 &&
+             data.verified is bool &&
+             data.paymentMethods is list && data.paymentMethods.size() >= 1 && data.paymentMethods.size() <= 6 &&
+             data.paymentMethods[0] is string &&
+             data.avgReleaseMins is int && data.avgReleaseMins > 0 && data.avgReleaseMins <= 1440 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.shopName is string && data.shopName.size() <= 80 &&
+             data.phoneNumber is string && data.phoneNumber.size() <= 30 &&
+             data.sellerCategories is list && data.sellerCategories.size() <= 5 &&
+             (data.sellerCategories.size() == 0 || data.sellerCategories[0] is string) &&
+             data.sellerVerified is bool &&
+             data.availableBdt is number && data.availableBdt >= 0 && data.availableBdt <= 1000000000 &&
+             data.lockedEscrowBdt is number && data.lockedEscrowBdt >= 0 && data.lockedEscrowBdt <= 1000000000 &&
+             data.refundedBdt is number && data.refundedBdt >= 0 && data.refundedBdt <= 1000000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+    function isValidEscrowOrder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+             data.orderType in ['Marketplace', 'P2P'] &&
+             data.counterpartyName is string && data.counterpartyName.size() >= 1 && data.counterpartyName.size() <= 80 &&
+             data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+             isValidCurrency(data.currency) &&
+             data.bdtEquivalent is number && data.bdtEquivalent > 0 && data.bdtEquivalent <= 1000000000 &&
+             data.status in ['BUYER_PAID', 'HELD_IN_VAULT', 'SELLER_DELIVERED', 'DISPUTED', 'COMPLETED', 'REFUNDED'] &&
+             (!('disputeReason' in data) || (data.disputeReason is string && data.disputeReason.size() <= 200)) &&
+             (!('disputeNote' in data) || (data.disputeNote is string && data.disputeNote.size() <= 1000)) &&
+             data.refundReviewed is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. Public real-time marketplace listings (no PII; guest browse enabled)
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId);
+      allow list: if true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       incoming().sellerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['sellerUid', 'title', 'description', 'category', 'price', 'currency', 'sellerName', 'sellerRating', 'sellerVerified', 'deliveryTime', 'imageKey', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sellerUid', 'title', 'description', 'category', 'price', 'currency', 'sellerName', 'sellerRating', 'sellerVerified', 'deliveryTime', 'imageKey', 'createdAt', 'updatedAt']) &&
+                       isValidListing(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       existing().sellerUid == request.auth.uid &&
+                       incoming().sellerUid == existing().sellerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidListing(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'price', 'currency', 'deliveryTime', 'imageKey', 'sellerVerified', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       existing().sellerUid == request.auth.uid;
+    }
+
+    // 2. Public real-time P2P offers (no PII; guest browse enabled)
+    match /p2pOffers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       incoming().merchantUid == request.auth.uid &&
+                       incoming().keys().hasAll(['merchantUid', 'side', 'baseCurrency', 'quoteCurrency', 'rate', 'minLimit', 'maxLimit', 'availableAmount', 'merchantName', 'completionRate', 'totalTrades', 'verified', 'paymentMethods', 'avgReleaseMins', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['merchantUid', 'side', 'baseCurrency', 'quoteCurrency', 'rate', 'minLimit', 'maxLimit', 'availableAmount', 'merchantName', 'completionRate', 'totalTrades', 'verified', 'paymentMethods', 'avgReleaseMins', 'createdAt', 'updatedAt']) &&
+                       isValidP2POffer(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       existing().merchantUid == request.auth.uid &&
+                       incoming().merchantUid == existing().merchantUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidP2POffer(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['rate', 'minLimit', 'maxLimit', 'availableAmount', 'paymentMethods', 'avgReleaseMins', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(offerId) &&
+                       existing().merchantUid == request.auth.uid;
+    }
+
+    // 3. Private user profile & escrow ledger (strictly owner-isolated)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'shopName', 'phoneNumber', 'sellerCategories', 'sellerVerified', 'availableBdt', 'lockedEscrowBdt', 'refundedBdt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'shopName', 'phoneNumber', 'sellerCategories', 'sellerVerified', 'availableBdt', 'lockedEscrowBdt', 'refundedBdt', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'shopName', 'phoneNumber', 'sellerCategories', 'sellerVerified', 'availableBdt', 'lockedEscrowBdt', 'refundedBdt', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 4. User's private escrow orders subcollection
+      match /orders/{orderId} {
+        allow get: if isOwner(userId) && isValidId(orderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(orderId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'title', 'orderType', 'counterpartyName', 'amount', 'currency', 'bdtEquivalent', 'status', 'refundReviewed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'orderType', 'counterpartyName', 'amount', 'currency', 'bdtEquivalent', 'status', 'disputeReason', 'disputeNote', 'refundReviewed', 'createdAt', 'updatedAt']) &&
+                         isValidEscrowOrder(incoming());
+
+        // Terminal state locking: COMPLETED and REFUNDED orders cannot be modified
+        allow update: if isOwner(userId) &&
+                         isValidId(orderId) &&
+                         !(existing().status in ['COMPLETED', 'REFUNDED']) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().amount == existing().amount &&
+                         incoming().currency == existing().currency &&
+                         incoming().bdtEquivalent == existing().bdtEquivalent &&
+                         isValidEscrowOrder(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disputeReason', 'disputeNote', 'refundReviewed', 'updatedAt']);
+
+        allow delete: if false;
+      }
+    }
+  }
+}

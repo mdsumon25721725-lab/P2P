@@ -1,0 +1,6 @@
+{
+  "name": "SafeHaat",
+  "description": "Bilingual Bangla & English fintech marketplace and P2P trading prototype with Escrow Vault protection, seller onboarding, and dispute refunds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "Listing": {
+      "title": "Listing",
+      "description": "Public real-time marketplace product listing with no personal PII.",
+      "type": "object",
+      "properties": {
+        "sellerUid": { "type": "string", "description": "Firebase Auth UID of the seller." },
+        "title": { "type": "string", "description": "Product title (2-120 chars)." },
+        "description": { "type": "string", "description": "Product description (0-1000 chars)." },
+        "category": { "type": "string", "enum": ["CLOTHING", "GAME_IDS", "DIGITAL_GOODS"] },
+        "price": { "type": "number", "description": "Listing price (> 0)." },
+        "currency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "BTC"] },
+        "sellerName": { "type": "string", "description": "Public shop or display name." },
+        "sellerRating": { "type": "number", "description": "Seller rating from 0 to 5." },
+        "sellerVerified": { "type": "boolean", "description": "Whether seller completed shop setup." },
+        "deliveryTime": { "type": "string", "description": "Expected delivery window." },
+        "imageKey": { "type": "string", "enum": ["clothing", "game_ids", "digital_goods"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()." }
+      },
+      "required": ["sellerUid", "title", "description", "category", "price", "currency", "sellerName", "sellerRating", "sellerVerified", "deliveryTime", "imageKey", "createdAt", "updatedAt"]
+    },
+    "P2POffer": {
+      "title": "P2POffer",
+      "description": "Public real-time P2P currency buy/sell offer without PII.",
+      "type": "object",
+      "properties": {
+        "merchantUid": { "type": "string", "description": "Firebase Auth UID of the merchant." },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "baseCurrency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "BTC"] },
+        "quoteCurrency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "BTC"] },
+        "rate": { "type": "number", "description": "Exchange rate (> 0)." },
+        "minLimit": { "type": "number", "description": "Minimum trade amount (> 0)." },
+        "maxLimit": { "type": "number", "description": "Maximum trade amount (>= minLimit)." },
+        "availableAmount": { "type": "number", "description": "Available liquidity (>= 0)." },
+        "merchantName": { "type": "string", "description": "Public trader display name." },
+        "completionRate": { "type": "number", "description": "Completion percentage (0-100)." },
+        "totalTrades": { "type": "integer", "description": "Completed trade count (>= 0)." },
+        "verified": { "type": "boolean" },
+        "paymentMethods": { "type": "array", "description": "Up to 6 payment method labels." },
+        "avgReleaseMins": { "type": "integer", "description": "Average release time in minutes (> 0)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()." }
+      },
+      "required": ["merchantUid", "side", "baseCurrency", "quoteCurrency", "rate", "minLimit", "maxLimit", "availableAmount", "merchantName", "completionRate", "totalTrades", "verified", "paymentMethods", "avgReleaseMins", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-only user profile, seller shop setup, and simulated escrow wallet ledger.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "shopName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "sellerCategories": { "type": "array" },
+        "sellerVerified": { "type": "boolean" },
+        "availableBdt": { "type": "number" },
+        "lockedEscrowBdt": { "type": "number" },
+        "refundedBdt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "shopName", "phoneNumber", "sellerCategories", "sellerVerified", "availableBdt", "lockedEscrowBdt", "refundedBdt", "createdAt", "updatedAt"]
+    },
+    "EscrowOrder": {
+      "title": "EscrowOrder",
+      "description": "Private owner-only escrow order tracking state machine and dispute resolution.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "orderType": { "type": "string", "enum": ["Marketplace", "P2P"] },
+        "counterpartyName": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "BTC"] },
+        "bdtEquivalent": { "type": "number" },
+        "status": { "type": "string", "enum": ["BUYER_PAID", "HELD_IN_VAULT", "SELLER_DELIVERED", "DISPUTED", "COMPLETED", "REFUNDED"] },
+        "disputeReason": { "type": "string" },
+        "disputeNote": { "type": "string" },
+        "refundReviewed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "orderType", "counterpartyName", "amount", "currency", "bdtEquivalent", "status", "refundReviewed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Public real-time marketplace listings readable by guests and writable by authenticated owners."
+    },
+    "/p2pOffers/{offerId}": {
+      "schema": { "$ref": "#/entities/P2POffer" },
+      "description": "Public real-time P2P buy/sell offers readable by guests and writable by authenticated merchants."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private per-user profile, shop info, and escrow ledger."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/EscrowOrder" },
+      "description": "Private per-user escrow order history and live status tracker."
+    }
+  }
+}

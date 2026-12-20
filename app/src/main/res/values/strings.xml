@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">SafeHaat</string>
+    <string name="cd_app_logo">SafeHaat Escrow Shield Logo</string>
+    <string name="cd_hero_banner">SafeHaat Escrow Vault Banner</string>
+    <string name="cd_verified_badge">Verified Seller Badge</string>
+    <string name="cd_product_image">Product Listing Photo</string>
+    <string name="cd_back_button">Navigate Back</string>
+    <string name="cd_close_button">Close</string>
+    <string name="cd_search_clear">Clear search</string>
+    <string name="cd_post_listing">Post a new listing</string>
+</resources>
